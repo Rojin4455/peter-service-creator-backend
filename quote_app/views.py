@@ -51,6 +51,11 @@ from quote_app.pricing_utils import (
     compute_services_total,
 )
 from quote_app.package_selection import sync_package_selections
+from quote_app.recurring_pricing import (
+    get_recurring_settings,
+    load_override_options,
+    build_recurring_question_responses,
+)
 
 # Step 1: Get initial data (locations, services, size ranges)
 class InitialDataView(APIView):
@@ -1119,6 +1124,17 @@ class SubmitServiceResponsesView(APIView):
             qr for qr in question_responses
             if qr.question.question_type == 'measurement'
         ]
+
+        # Recurring price range (display only): same answers, with the service's
+        # recurring overrides swapped in. Does not touch the quoted price below.
+        recurring_responses = None
+        recurring_settings = get_recurring_settings(service)
+        if recurring_settings is not None:
+            overrides = recurring_settings.recurring_answer_overrides or {}
+            override_options = load_override_options(overrides, packages, all_option_pricings)
+            recurring_responses = build_recurring_question_responses(
+                question_responses, overrides, override_options
+            )
         
         # Generate quotes for each package
         for package in packages:
@@ -1169,6 +1185,14 @@ class SubmitServiceResponsesView(APIView):
                 total_price = base_price if quoted_total < base_price else quoted_total
             
             print(f"[DEBUG] Package {package.name} - base: {base_price}, measurement: {measurement_total}, effective_base: {effective_base_price}, sqft: {sqft_price}, adjustments: {question_adjustments}, surcharge: {surcharge_amount_applied}, total: {total_price}")
+
+            recurring_base_price = None
+            if recurring_responses is not None:
+                recurring_base_price = self._calculate_recurring_base_price(
+                    recurring_responses, package, base_price, sqft_price,
+                    surcharge_amount_applied, all_question_pricings,
+                    all_option_pricings, all_sub_question_pricings,
+                )
             
             # Get package features from pre-fetched dict
             package_features_data = features_by_package.get(package.id, {'included': [], 'excluded': []})
@@ -1185,6 +1209,7 @@ class SubmitServiceResponsesView(APIView):
                 measurement_total=measurement_total,  # Measurement calculation total
                 surcharge_amount=surcharge_amount_applied,  # Store actual surcharge amount
                 total_price=total_price,
+                recurring_base_price=recurring_base_price,
                 included_features=included_features,
                 excluded_features=excluded_features,
                 is_selected=False
@@ -1200,6 +1225,31 @@ class SubmitServiceResponsesView(APIView):
         
         return surcharge_applied, surcharge_amount_applied
     
+    def _calculate_recurring_base_price(self, recurring_responses, package, base_price, sqft_price,
+                                        surcharge_amount, all_question_pricings,
+                                        all_option_pricings, all_sub_question_pricings):
+        """Package price using the recurring answers. Same formula as the quoted price."""
+        # The pricing helpers may flag bid-in-person; that must follow the real answers only.
+        saved_bid_in_person = getattr(self, 'bid_in_person', False)
+        try:
+            measurement_total = Decimal('0.00')
+            for qr in recurring_responses:
+                if qr.question.question_type == 'measurement':
+                    measurement_total += self._calculate_measurement_question_adjustment(qr, package)
+
+            adjustments = self._calculate_package_specific_adjustments_new_optimized(
+                [qr for qr in recurring_responses if qr.question.question_type != 'measurement'],
+                package, sqft_price,
+                all_question_pricings, all_option_pricings, all_sub_question_pricings
+            )
+        finally:
+            self.bid_in_person = saved_bid_in_person
+
+        if measurement_total > 0:
+            return max(measurement_total, base_price) + sqft_price + adjustments + surcharge_amount
+        quoted_total = sqft_price + adjustments + surcharge_amount
+        return base_price if quoted_total < base_price else quoted_total
+
     def _calculate_package_specific_adjustments_new(self, service_selection, package, base_sqft_price):
         """Calculate question adjustments specific to a package with package-specific sqft pricing"""
         # Fallback to optimized version with prefetching
@@ -2387,6 +2437,10 @@ class EditServiceResponsesView(APIView):
             self, service_selection, submission, packages, sqft_mappings
         )
     
+    def _calculate_recurring_base_price(self, *args, **kwargs):
+        """Reuse from SubmitServiceResponsesView"""
+        return SubmitServiceResponsesView._calculate_recurring_base_price(self, *args, **kwargs)
+
     def _calculate_package_specific_adjustments_new(self, service_selection, package, base_sqft_price):
         """Reuse from SubmitServiceResponsesView"""
         return SubmitServiceResponsesView._calculate_package_specific_adjustments_new(

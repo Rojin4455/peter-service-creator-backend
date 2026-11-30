@@ -179,6 +179,8 @@ class CustomerPackageQuoteSerializer(serializers.ModelSerializer):
     included_features_details = serializers.SerializerMethodField()
     excluded_features_details = serializers.SerializerMethodField()
     effective_total_price = serializers.DecimalField(max_digits=10, decimal_places=2, read_only=True)
+    recurring_price_min = serializers.SerializerMethodField()
+    recurring_price_max = serializers.SerializerMethodField()
     
     class Meta:
         model = CustomerPackageQuote
@@ -189,9 +191,18 @@ class CustomerPackageQuoteSerializer(serializers.ModelSerializer):
             'surcharge_amount', 'total_price', 'effective_total_price', 'is_selected',
             'admin_override_price', 'admin_override_set_at', 'admin_override_set_by',
             'included_features', 'excluded_features',
-            'included_features_details', 'excluded_features_details'
+            'included_features_details', 'excluded_features_details',
+            'recurring_price_min', 'recurring_price_max',
         ]
         read_only_fields = ['admin_override_set_at', 'admin_override_set_by']
+
+    def get_recurring_price_min(self, obj):
+        price_range = obj.recurring_price_range
+        return str(price_range[0]) if price_range else None
+
+    def get_recurring_price_max(self, obj):
+        price_range = obj.recurring_price_range
+        return str(price_range[1]) if price_range else None
     
     def get_included_features_details(self, obj):
         if not obj.included_features:

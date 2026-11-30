@@ -111,6 +111,22 @@ class ServiceSettings(models.Model):
     apply_trip_charge_to_bid = models.BooleanField(default=False)
     enable_dollar_minimum = models.BooleanField(default=False)
 
+    # Recurring price range (display only; never affects the quoted/charged price).
+    # The package price is recalculated with some answers replaced by fixed
+    # "recurring" answers, then shown as a range between two discounts.
+    show_recurring_price_range = models.BooleanField(default=False)
+    recurring_min_discount_percent = models.DecimalField(
+        max_digits=5, decimal_places=2, default=Decimal('40.00'),
+        help_text="Discount for the low end of the range (e.g. 40 = price - 40%)"
+    )
+    recurring_max_discount_percent = models.DecimalField(
+        max_digits=5, decimal_places=2, default=Decimal('10.00'),
+        help_text="Discount for the high end of the range (e.g. 10 = price - 10%)"
+    )
+    # {"<question_id>": {"yes_no_answer": true|false}} for yes/no & conditional questions
+    # {"<question_id>": {"option_id": "<option_id>"}}  for describe questions
+    recurring_answer_overrides = models.JSONField(default=dict, blank=True)
+
     def __str__(self):
         return f"Settings for {self.service.name}"
 

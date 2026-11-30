@@ -1,3 +1,4 @@
+import uuid
 # serializers.py
 from django.db.models import Max
 from rest_framework import serializers
@@ -471,7 +472,37 @@ class ServiceSettingsSerializer(serializers.ModelSerializer):
             'apply_house_size_minimum',
             'apply_trip_charge_to_bid',
             'enable_dollar_minimum',
+            'show_recurring_price_range',
+            'recurring_min_discount_percent',
+            'recurring_max_discount_percent',
+            'recurring_answer_overrides',
         ]
+
+    def validate_recurring_answer_overrides(self, value):
+        if value in (None, ''):
+            return {}
+        if not isinstance(value, dict):
+            raise serializers.ValidationError("Must be an object keyed by question id.")
+        cleaned = {}
+        for question_id, override in value.items():
+            if not isinstance(override, dict):
+                raise serializers.ValidationError(f"Invalid override for question {question_id}.")
+            if isinstance(override.get('yes_no_answer'), bool):
+                cleaned[str(question_id)] = {'yes_no_answer': override['yes_no_answer']}
+            elif override.get('option_id'):
+                try:
+                    cleaned[str(question_id)] = {'option_id': str(uuid.UUID(str(override['option_id'])))}
+                except ValueError:
+                    raise serializers.ValidationError(f"Invalid option id for question {question_id}.")
+            # anything else = "keep customer's answer" -> dropped
+        return cleaned
+
+    def validate(self, attrs):
+        for field in ('recurring_min_discount_percent', 'recurring_max_discount_percent'):
+            percent = attrs.get(field)
+            if percent is not None and not (0 <= percent <= 100):
+                raise serializers.ValidationError({field: "Must be between 0 and 100."})
+        return attrs
 
 
 

@@ -391,7 +391,11 @@ class CustomerPackageQuote(models.Model):
     )
     admin_override_set_at = models.DateTimeField(null=True, blank=True)
     admin_override_set_by = models.CharField(max_length=100, null=True, blank=True)
-    
+
+    # Package price recalculated with the service's recurring answer overrides.
+    # Display only (recurring price range); null when the service has it disabled.
+    recurring_base_price = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+
     # Features breakdown
     included_features = models.JSONField(default=list)  # List of included feature IDs
     excluded_features = models.JSONField(default=list)  # List of excluded feature IDs
@@ -409,3 +413,29 @@ class CustomerPackageQuote(models.Model):
     def effective_total_price(self):
         """Returns admin override price if set, otherwise calculated total_price"""
         return self.admin_override_price if self.admin_override_price is not None else self.total_price
+
+    @property
+    def recurring_price_range(self):
+        """(min, max) recurring price, or None when not available.
+
+        Display only. If an admin overrode this package's price, the same
+        dollar difference is carried over to the recurring base.
+        """
+        if self.recurring_base_price is None:
+            return None
+        settings = getattr(self.package.service, 'settings', None)
+        if not settings or not settings.show_recurring_price_range:
+            return None
+
+        base = self.recurring_base_price
+        if self.admin_override_price is not None:
+            base += self.admin_override_price - self.total_price
+        if base <= 0:
+            return None
+
+        def _discounted(percent):
+            return (base * (Decimal('100') - percent) / Decimal('100')).quantize(Decimal('0.01'))
+
+        low = _discounted(settings.recurring_min_discount_percent)
+        high = _discounted(settings.recurring_max_discount_percent)
+        return (min(low, high), max(low, high))
