@@ -2907,7 +2907,13 @@ class UpdatePackagePriceView(APIView):
                     quote.admin_override_set_by = edited_by
                 
                 quote.save()
-                
+
+                # Keep the per-service total in sync when the selected package is overridden
+                if quote.is_selected:
+                    selection = quote.service_selection
+                    selection.final_total_price = quote.effective_total_price
+                    selection.save(update_fields=['final_total_price'])
+
                 # Recalculate submission totals since package price changed
                 submission = quote.service_selection.submission
                 
