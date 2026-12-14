@@ -1737,6 +1737,7 @@ class PaginatedSubmissionsList(APIView):
         ?page_size=20
         ?status=approved
         ?search=John
+        ?booked=true|false   (customer booked via GHL calendar)
     """
     permission_classes = [IsAuthenticated]
 
@@ -1747,10 +1748,32 @@ class PaginatedSubmissionsList(APIView):
             'customerserviceselection_set__service'
         ).order_by('-created_at')
 
+        # Annotate latest GHL calendar booking (submission_id is a plain UUID, not an FK)
+        from django.db.models import OuterRef, Subquery, Exists
+        from jobber_app.models import GhlAppointmentJobberJobMap
+
+        latest_booking = GhlAppointmentJobberJobMap.objects.filter(
+            submission_id=OuterRef('pk')
+        ).order_by('-created_at')
+        queryset = queryset.annotate(
+            is_booked=Exists(latest_booking),
+            booking_start_at=Subquery(latest_booking.values('booking_start_at')[:1]),
+            booking_end_at=Subquery(latest_booking.values('booking_end_at')[:1]),
+            booking_raw_start=Subquery(latest_booking.values('raw_start_time_iso')[:1]),
+            booking_timezone=Subquery(latest_booking.values('calendar_timezone')[:1]),
+            booking_created_at=Subquery(latest_booking.values('created_at')[:1]),
+        )
+
         # Optional filters
         status_param = request.query_params.get('status')
         if status_param:
             queryset = queryset.filter(status=status_param)
+
+        booked_param = (request.query_params.get('booked') or '').lower()
+        if booked_param in ('true', '1', 'yes'):
+            queryset = queryset.filter(is_booked=True)
+        elif booked_param in ('false', '0', 'no'):
+            queryset = queryset.filter(is_booked=False)
 
         search = request.query_params.get('search')
         if search:

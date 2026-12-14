@@ -1044,6 +1044,11 @@ class CustomerSubmissionListSerializer(serializers.ModelSerializer):
     property_type_display = serializers.CharField(source='get_property_type_display', read_only=True)
     city = serializers.SerializerMethodField()
     selected_services = serializers.SerializerMethodField()
+    is_booked = serializers.SerializerMethodField()
+    booking_start_at = serializers.SerializerMethodField()
+    booking_end_at = serializers.SerializerMethodField()
+    booking_timezone = serializers.SerializerMethodField()
+    booked_at = serializers.SerializerMethodField()
     
     class Meta:
         model = CustomerSubmission
@@ -1054,8 +1059,31 @@ class CustomerSubmissionListSerializer(serializers.ModelSerializer):
             'selected_services', 'status', 'status_display', 'property_type', 'property_type_display',
             'final_total', 'total_base_price', 'total_addons_price',
             'discounted_amount', 'is_coupon_applied',
-            'created_at', 'updated_at', 'expires_at'
+            'created_at', 'updated_at', 'expires_at',
+            'is_booked', 'booking_start_at', 'booking_end_at', 'booking_timezone', 'booked_at',
         ]
+
+    # Booking fields come from annotations added in PaginatedSubmissionsList.
+    # Fall back gracefully when the serializer is used on a non-annotated queryset.
+    def get_is_booked(self, obj):
+        return bool(getattr(obj, 'is_booked', False))
+
+    def get_booking_start_at(self, obj):
+        start = getattr(obj, 'booking_start_at', None)
+        if start:
+            return start.isoformat()
+        return getattr(obj, 'booking_raw_start', None) or None
+
+    def get_booking_end_at(self, obj):
+        end = getattr(obj, 'booking_end_at', None)
+        return end.isoformat() if end else None
+
+    def get_booking_timezone(self, obj):
+        return getattr(obj, 'booking_timezone', None) or None
+
+    def get_booked_at(self, obj):
+        created = getattr(obj, 'booking_created_at', None)
+        return created.isoformat() if created else None
     
     def get_customer_name(self, obj):
         full_name = f"{obj.first_name or ''} {obj.last_name or ''}".strip()
